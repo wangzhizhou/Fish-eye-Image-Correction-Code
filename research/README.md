@@ -2,6 +2,8 @@
 
 本目录独立于原工程（`program/` 未做任何修改）。完整报告见 [`REPORT.md`](REPORT.md)，简明结论见 [`results/REPORT.md`](results/REPORT.md)。论文修订建议见 [`PAPER_REVISION.md`](PAPER_REVISION.md)。
 
+只想校正或拼接图片？新工具包使用 `improved/fisheye.py`，详见[快速上手](../README.md)、[双鱼眼示例](../examples/dual.py)和[中英文数学说明](../docs/geometry.zh-CN.md)。本页介绍研究实验与历史对照。
+
 ## 环境
 
 ```bash
@@ -30,6 +32,19 @@ python3 experiments/verify_symbolic.py   # SymPy + 50 位 mpmath 验证全部闭
 | `experiments/experiment_real.py` | 实验 E：与原程序输出 `resources/corrected0.jpg` 对比；真实图像；**合成**棋盘格 | `results/*/real_E*`, `synthetic_E3*` |
 | `experiments/experiment_vals.py` | VALS / Kasa：合成边缘点、合成图像参数扫描、真实图像稳定性 | `results/*/vals_E*` |
 | `experiments/verify_symbolic.py` | 符号/高精度验证 | `results/metrics/symbolic_verification.json` |
+
+## 通过 CMake 运行跨语言测试
+
+从仓库根目录构建后，可把 `FISHEYE_CPP_BUILD` 指向包含 `harness` 和 `improved_cli` 的目录，不必额外运行两个研究构建脚本。完整对照需要 OpenCV 4.x，OpenCV 5.x 只能构建 `improved_cli`。例如：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+FISHEYE_CPP_BUILD=build python -m pytest -q research/tests
+# 多配置生成器，例如 VS 的 PowerShell：先执行 $env:FISHEYE_CPP_BUILD='build/Release'
+```
+
+`corrected0.jpg` 的逐字节对照保留原始参考图；对 x86-64 还接受本次改进前 [CI 43128476471](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/actions/runs/43128476471) 在 Windows 和 Linux 上产生的同一组精确字节（固定 SHA-256，详见 REPORT §17）。这个环境变量仅用于 pytest；下面的性能、ASan 和 `compare.py` 实验仍需要专用构建。
 
 ## C++ 实测（原始 program/，不修改）
 

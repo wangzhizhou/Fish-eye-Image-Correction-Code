@@ -1,6 +1,9 @@
 """C++ (original program/ sources, via research/cpp_harness) vs Python port.
-Skipped unless the harness has been built:  bash research/cpp_harness/build.sh"""
+Set FISHEYE_CPP_BUILD to the CMake executable directory, or build the research harness."""
+import hashlib
 import os
+from pathlib import Path
+import platform
 import subprocess
 
 import numpy as np
@@ -10,8 +13,8 @@ from lccp import PI, get_phi_source, SourceStatics, aux_func_source
 from correction import c4_latlon, maps_from_latlon
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.path.join(HERE, "..", "cpp_harness", "build")
-HARNESS = os.path.join(BUILD, "harness")
+BUILD = os.environ.get('FISHEYE_CPP_BUILD', os.path.join(HERE, '..', 'cpp_harness', 'build'))
+HARNESS = os.path.abspath(os.path.join(BUILD, 'harness.exe' if os.name == 'nt' else 'harness'))
 REPO = os.environ.get("FISHEYE_REPO", os.path.abspath(os.path.join(HERE, "..", "..")))
 pytestmark = pytest.mark.skipif(not os.path.exists(HARNESS), reason="C++ harness not built")
 
@@ -61,7 +64,16 @@ def test_corrected0_byte_identical(tmp_path):
     if not (os.path.exists(src) and os.path.exists(gold)):
         pytest.skip("repository images missing")
     _run(tmp_path, "c3", src, 946, 634, 623, tmp_path / "c0.jpg")
-    assert open(tmp_path / "c0.jpg", "rb").read() == open(gold, "rb").read()
+    actual = (tmp_path / 'c0.jpg').read_bytes()
+    reference = Path(gold).read_bytes()
+    if actual != reference and platform.machine().lower() in ('x86_64', 'amd64'):
+        # REPORT §17: Windows and Linux in pre-toolkit run 43128476471
+        # produced the same x64 JPEG, differing from arm64 at 25 pixels > 2.
+        # Pin BOTH files; do not replace the strict test with a loose MAE bound.
+        assert hashlib.sha256(reference).hexdigest() == '7e88e0d7773a7c018a9be9955d2268a260f356e8bb8828be366e21814dbb4809'
+        assert hashlib.sha256(actual).hexdigest() == 'd8458118f7f1d4a3f14f6a8625333bed6957d7ab75f77af1cd18e6ec4be8a39f'
+    else:
+        assert actual == reference
 
 
 def test_aux_func_matches(tmp_path):

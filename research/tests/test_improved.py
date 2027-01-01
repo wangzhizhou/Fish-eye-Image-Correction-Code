@@ -14,7 +14,8 @@ from geometry import Axis, Camera, Output, LENSES, PI  # noqa: E402
 from lccp import get_phi1_closed, lccp_h  # noqa: E402
 import projection_metrics as pm  # noqa: E402
 
-CLI = os.path.join(HERE, "..", "improved", "cpp", "build", "improved_cli")
+BUILD = os.environ.get('FISHEYE_CPP_BUILD', os.path.join(HERE, '..', 'improved', 'cpp', 'build'))
+CLI = os.path.abspath(os.path.join(BUILD, 'improved_cli.exe' if os.name == 'nt' else 'improved_cli'))
 need_cli = pytest.mark.skipif(not os.path.exists(CLI), reason="improved C++ not built")
 
 
