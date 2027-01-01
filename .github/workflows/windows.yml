@@ -44,6 +44,8 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'portable 测试'
           Expand-Archive fisheye-windows-x64.zip -DestinationPath $dest
           $exe = Join-Path $dest 'fisheye/fisheye.exe'
+          .\.buildenv\Scripts\python examples/dual.py
+          if ($LASTEXITCODE) { throw 'Could not generate synthetic rig' }
           $env:Path = "$env:SystemRoot\system32;$env:SystemRoot"
           $env:PYTHONPATH = ''
           $env:PYTHONHOME = ''
@@ -59,6 +61,9 @@ jobs:
           if ($LASTEXITCODE -or $result.coverage -lt 0.80 -or !(Test-Path pano.png)) { throw 'Cropped stitching failed' }
           & $exe stitch $inputFile ImagesForTest/1/2.JPG --dual --fov 190 --width 600 -o dual.png
           if ($LASTEXITCODE -or !(Test-Path dual.png)) { throw 'Dual rendering failed' }
+          $rig = Join-Path $dest 'fisheye/dual.json'
+          $known = & $exe stitch build/examples/dual.png --rig $rig --width 600 -o known.png | ConvertFrom-Json
+          if ($LASTEXITCODE -or $known.coverage -lt 0.99 -or !(Test-Path known.png)) { throw 'Calibrated rig failed' }
           Get-FileHash fisheye-windows-x64.zip -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:

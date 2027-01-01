@@ -15,8 +15,9 @@ jobs:
         include:
           - name: linux / apt OpenCV 4
             os: ubuntu-24.04
-          - name: macos / brew opencv@4
-            os: macos-latest
+          - name: macos / pinned OpenCV 4.10 (no videoio)
+            os: macos-15
+            pinned4: true
           - name: macos / brew OpenCV 5 (improved only)
             os: macos-latest
             opencv5: true
@@ -30,15 +31,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libopencv-dev
-          echo "CMAKE_ARGS=" >> "$GITHUB_ENV"
 
-      - name: OpenCV (macOS)
-        if: runner.os == 'macOS'
+      # Homebrew opencv@4 is deprecated and its videoio dylib can fail at
+      # startup against newer FFmpeg. Build only the modules used here.
+      - name: Cache minimal OpenCV 4
+        if: matrix.pinned4
+        id: cv4
+        uses: actions/cache@v4
+        with:
+          path: ~/fisheye-cv4
+          key: cv4-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('ci/opencv4.sh') }}
+      - name: OpenCV 4 (macOS)
+        if: matrix.pinned4
         run: |
-          if [ "${{ matrix.opencv5 }}" = "true" ]; then F=opencv; else F=opencv@4; fi
-          brew install "$F"
-          P="$(brew --prefix "$F")"
-          echo "CMAKE_ARGS=-DOpenCV_DIR=$(dirname "$(find "$P/lib/cmake" -name OpenCVConfig.cmake | head -1)")" >> "$GITHUB_ENV"
+          if [[ '${{ steps.cv4.outputs.cache-hit }}' != true ]]; then
+            bash ci/opencv4.sh "$HOME/fisheye-cv4"
+          fi
+          echo "OpenCV_DIR=$HOME/fisheye-cv4/lib/cmake/opencv4" >> "$GITHUB_ENV"
+
+      - name: OpenCV 5 (macOS)
+        if: matrix.opencv5
+        run: |
+          brew install opencv
+          P="$(brew --prefix opencv)"
+          echo "OpenCV_DIR=$(dirname "$(find "$P/lib/cmake" -name OpenCVConfig.cmake | head -1)")" >> "$GITHUB_ENV"
 
       - name: OpenCV (Windows)
         if: runner.os == 'Windows'
@@ -47,13 +63,13 @@ jobs:
           choco install opencv --version=4.10.0 -y --no-progress
           $cfg = Get-ChildItem -Path C:\tools\opencv\build -Recurse -Filter OpenCVConfig.cmake | Select-Object -First 1
           $dll = Get-ChildItem -Path C:\tools\opencv\build -Recurse -Filter "opencv_world*.dll" | Select-Object -First 1
-          "CMAKE_ARGS=-DOpenCV_DIR=C:/tools/opencv/build" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "OpenCV_DIR=C:/tools/opencv/build" | Out-File -FilePath $env:GITHUB_ENV -Append
           $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append
           Write-Host "config: $($cfg.FullName)  dll: $($dll.FullName)"
 
       - name: Configure
         shell: bash
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release $CMAKE_ARGS
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release --parallel
