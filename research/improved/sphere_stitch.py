@@ -24,7 +24,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-from geometry import p_to_theta, focal, theta_to_p
+from geometry import LENSES, p_to_theta, focal, theta_to_p
 
 
 @dataclass
@@ -51,11 +51,15 @@ def _rays(p, alpha, lens, f):
 def features(shots, nfeat=6000, margin=6):
     sift = cv2.SIFT_create(nfeatures=nfeat)
     out = []
-    for s in shots:
+    for index, s in enumerate(shots):
+        if s.r <= margin:
+            raise ValueError(f'Image {index+1}: lens circle is too small for feature detection')
         g = cv2.cvtColor(s.img, cv2.COLOR_BGR2GRAY)
         mask = np.zeros_like(g)
         cv2.circle(mask, (int(round(s.cx)), int(round(s.cy))), int(s.r - margin), 255, -1)
         kp, des = sift.detectAndCompute(g, mask)
+        if des is None or len(kp) < 15:
+            raise ValueError(f'Image {index+1}: not enough SIFT features; use textured overlap or a calibrated rig')
         pts = np.array([k.pt for k in kp], float)
         xc, yc = pts[:, 0] - s.cx, -(pts[:, 1] - s.cy)
         out.append(dict(p=np.hypot(xc, yc), a=np.arctan2(yc, xc), des=des, pts=pts))
@@ -101,13 +105,29 @@ def _solve(obs, n, lens, f0, x0, refine_f, scale):
         return np.concatenate([(_rays(pi, ai, lens, f) @ Rs[i].T - _rays(pj, aj, lens, f) @ Rs[j].T).ravel()
                                for i, j, pi, ai, pj, aj in obs])
 
-    sol = least_squares(resid, x0, loss="huber", f_scale=scale, x_scale="jac")
+    # Unbounded f -> infinity collapses all rays to the optical axis.
+    upper = np.full_like(x0, np.inf)
+    upper[-1] = math.log(4.)
+    sol = least_squares(resid, x0, loss="huber", f_scale=scale, x_scale="jac", bounds=(-upper, upper))
+    if not sol.success or abs(sol.x[-1]) >= upper[-1] - 1e-5:
+        raise ValueError('Unstable focal length fit; check overlap or supply a calibrated rig')
     return sol.x, unpack(sol.x)
 
 
 def _angles(obs_all, Rs, lens, f):
     return [np.arccos(np.clip(np.sum((_rays(pi, ai, lens, f) @ Rs[i].T) * (_rays(pj, aj, lens, f) @ Rs[j].T), 1), -1, 1))
             for i, j, pi, ai, pj, aj in obs_all]
+
+
+def _connected(edges, n):
+    reached = {0}
+    while True:
+        before = len(reached)
+        for i, j in edges:
+            if i in reached or j in reached:
+                reached.update((i, j))
+        if before == len(reached):
+            return before == n
 
 
 def calibrate(shots, lens="EQUIDISTANCE", fov0=math.pi, refine_f=True, feats=None, pairs=None, px_thr=2.0,
@@ -117,13 +137,19 @@ def calibrate(shots, lens="EQUIDISTANCE", fov0=math.pi, refine_f=True, feats=Non
     Stage 2: global refinement; inliers re-selected at px_thr with the refined model; refined again.
     eval_matches: optional {(i,j): match array} on which the final residuals are ALSO reported
     (used to compare lens models on one common observation set)."""
-    feats = feats or features(shots)
-    pairs = pairs or match_pairs(feats)
     n = len(shots)
+    if n < 2:
+        raise ValueError('Stitching requires at least two views')
+    if not 0 < fov0 < 2 * math.pi or (lens == 'ORTHOGONAL' and fov0 > math.pi):
+        raise ValueError('Invalid field of view for lens model')
+    feats = features(shots) if feats is None else feats
+    pairs = match_pairs(feats) if pairs is None else pairs
     r_mean = float(np.mean([s.r for s in shots]))
     f0 = focal(lens, r_mean, fov0)
     rel, inl = {}, {}
     for (i, j), m in pairs.items():
+        if len(m) < 15:
+            continue
         a = _rays(feats[i]["p"][m[:, 0]], feats[i]["a"][m[:, 0]], lens, f0)
         b = _rays(feats[j]["p"][m[:, 1]], feats[j]["a"][m[:, 1]], lens, f0)
         R, ok = ransac_rotation(a, b, math.radians(loose_deg))
@@ -157,7 +183,7 @@ def calibrate(shots, lens="EQUIDISTANCE", fov0=math.pi, refine_f=True, feats=Non
         angs = _angles(allobs, Rs, lens, f)
         thr = px_thr / f
         new = {k: pairs[k][a < thr] for k, a in zip(pairs, angs) if (a < thr).sum() >= 15}
-        if len(new) < n - 1:            # model cannot explain the data at px_thr: keep the loose set
+        if not _connected(new, n):      # do not leave an isolated camera unconstrained
             break
         inl = new
         x, (Rs, f) = _solve(mk(inl), n, lens, f0, x, refine_f, thr)
@@ -185,64 +211,132 @@ def pan_axis_frame(Rs):
         rv = Rotation.from_matrix(R).as_rotvec()
         if np.linalg.norm(rv) > 1e-3:
             axes.append(rv / np.linalg.norm(rv))
-    up = np.mean([a if a @ np.array([0, 1, 0]) > 0 else -a for a in axes], 0)
-    up /= np.linalg.norm(up)
+    up = np.mean([a if a[1] >= 0 else -a for a in axes], 0) if axes else np.zeros(3)
     zc = np.array([0.0, 0.0, 1.0])
+    if np.linalg.norm(up[:2]) < 1e-6:
+        up = np.array([0., 1., 0.])
+    up /= np.linalg.norm(up)
     ex = zc - (zc @ up) * up; ex /= np.linalg.norm(ex)
     ey = np.cross(up, ex)
     return np.stack([ex, ey, up])            # rows: world axes expressed in camera-0 coordinates
 
 
+def rig_calibration(shots, lenses, fovs, rotations):
+    """Known camera-to-rig rotations and full FOVs (radians); no overlap required."""
+    if len(shots) < 2 or not len(shots) == len(lenses) == len(fovs) == len(rotations):
+        raise ValueError('Need one lens, FOV and rotation per view, at least two views')
+    fs, Rs = [], []
+    for s, lens, fov, matrix in zip(shots, lenses, fovs, rotations):
+        if lens not in LENSES or not 0 < fov < 2*math.pi or (lens == 'ORTHOGONAL' and fov > math.pi):
+            raise ValueError('Invalid lens or field of view')
+        R = np.asarray(matrix, float)
+        if (R.shape != (3, 3) or not np.allclose(R.T @ R, np.eye(3), atol=1e-5)
+                or not np.isclose(np.linalg.det(R), 1)):
+            raise ValueError('Each camera-to-rig rotation must be a proper 3x3 rotation')
+        fs.append(float(focal(lens, s.r, fov)))
+        Rs.append(R)
+    # The rig specifies its own horizon. +Y is up, +Z is longitude 0.
+    return dict(R=Rs, frame=np.eye(3)[[2, 0, 1]], lenses=lenses, focals=fs)
+
+
+def _warp(s, rays, lens, f, feather):
+    """Return only actual sensor samples, not the black padded area of a clipped circle."""
+    h, w = s.img.shape[:2]
+    th = np.arccos(np.clip(rays[..., 2], -1, 1))
+    a = np.arctan2(rays[..., 1], rays[..., 0])
+    p = theta_to_p(lens, th, f)
+    mx = (s.cx + p * np.cos(a)).astype(np.float32)
+    my = (s.cy - p * np.sin(a)).astype(np.float32)
+    edge = np.minimum(np.minimum(mx, w-1-mx), np.minimum(my, h-1-my))
+    valid = (edge >= 0) & (p <= s.r - 2)
+    if lens == 'ORTHOGONAL':  # sin(theta) decreases again behind the optical hemisphere
+        valid &= th <= math.pi/2
+    weight = valid.astype(float)
+    if feather:
+        weight *= np.clip(1 - p / s.r, 0, 1)
+        if min(s.cx, w-1-s.cx, s.cy, h-1-s.cy) < s.r:
+            weight *= np.clip((edge + 1) / (0.1 * s.r), 0, 1)
+    im = cv2.remap(s.img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    return im, valid, weight
+
+
+def _overlaps(warped):
+    for i, j in itertools.combinations(range(len(warped)), 2):
+        common = warped[i][1] & warped[j][1]
+        if common.any():
+            yield i, j, warped[i][0][common], warped[j][0][common]
+
+
+def _gains(n, tiles):
+    # Brown & Lowe gain compensation from overlap counts and intensity sums.
+    counts = np.zeros((n, n))
+    sums = np.zeros_like(counts)
+    for _, warped in tiles:
+        for i, j, a, b in _overlaps(warped):
+            counts[i, j] += len(a)
+            counts[j, i] += len(a)
+            sums[i, j] += a.sum() / 3
+            sums[j, i] += b.sum() / 3
+    N = np.where(counts >= 1000, counts, 0)
+    means = sums / np.maximum(counts, 1)
+    A = -N * means * means.T / 10**2
+    b = N.sum(axis=1) / 0.1**2
+    # Isolated views have no exposure evidence; keep unit gain.
+    b[b == 0] = 1
+    A += np.diag((N * means**2).sum(axis=1) / 10**2 + b)
+    return np.linalg.solve(A, b)
+
+
 def render(shots, cal, width=None, feather=True, gains=True, lens=None):
-    lens = lens or cal["lens"]
-    f, Rs = cal["f"], cal["R"]
-    width = width or int(round(2 * math.pi * f))
-    width += width % 2
-    H, W = width // 2, width
-    Mw = pan_axis_frame(Rs)                   # world <- cam0
+    """Render a 2:1 panorama in strips; missing samples are black, never in the blend."""
+    n = len(shots)
+    Rs = cal['R']
+    if n < 2 or len(Rs) != n:
+        raise ValueError('Expected at least two views and one rotation per view')
+    if 'focals' in cal:
+        fs, lenses, frame = cal['focals'], cal['lenses'], cal['frame']
+    else:
+        fs, lenses = [cal['f']] * n, [lens or cal['lens']] * n
+        frame = pan_axis_frame(Rs)
+    for s, f in zip(shots, fs):
+        h, w = s.img.shape[:2]
+        if not (max(w, h) < 32767 and 0 <= s.cx < w and 0 <= s.cy < h and
+                np.isfinite([f, s.r]).all() and f > 0 and s.r > 2):
+            raise ValueError('Invalid source size or camera parameters')
+    width = int(round(2 * math.pi * np.mean(fs))) if width is None else width
+    if not 2 <= width < 32767:
+        raise ValueError('Panorama width must be between 2 and 32766')
+    W = width + width % 2
+    H = W // 2
     lon = (np.arange(W) + 0.5) / W * 2 * math.pi
-    lat = (np.arange(H) + 0.5) / H * math.pi  # colatitude from +z (viewer convention)
-    dw = np.stack([np.sin(lat)[:, None] * np.cos(lon)[None, :], np.sin(lat)[:, None] * np.sin(lon)[None, :],
-                   np.cos(lat)[:, None] * np.ones(W)[None, :]], -1)
-    d0 = dw @ Mw                              # world -> cam0 coordinates
-    acc = np.zeros((H, W, 3)); wsum = np.zeros((H, W)); warped = []
-    for s, R in zip(shots, Rs):
-        dc = d0 @ R                           # cam0 -> cam k  (R maps cam k -> cam0)
-        th = np.arccos(np.clip(dc[..., 2], -1, 1))
-        a = np.arctan2(dc[..., 1], dc[..., 0])
-        p = theta_to_p(lens, th, f)
-        valid = p <= s.r - 2
-        mx = (s.cx + p * np.cos(a)).astype(np.float32)
-        my = (s.cy - p * np.sin(a)).astype(np.float32)
-        im = cv2.remap(s.img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT).astype(float)
-        wgt = np.where(valid, np.clip(1 - p / s.r, 0, 1) if feather else 1.0, 0.0)
-        warped.append((im, valid, wgt))
-    g = np.ones(len(shots))
-    if gains:   # Brown & Lowe gain compensation: sum N_ij[(g_i I_ij - g_j I_ji)^2/sN^2 + (1-g_i)^2/sg^2]
-        sN, sg = 10.0, 0.1
-        A = np.zeros((len(shots), len(shots))); bvec = np.zeros(len(shots))
-        for i, j in itertools.permutations(range(len(shots)), 2):
-            ov = warped[i][1] & warped[j][1]
-            N = float(ov.sum())
-            if N < 1000:
-                continue
-            Ii, Ij = warped[i][0][ov].mean(), warped[j][0][ov].mean()
-            A[i, i] += N * (Ii * Ii / sN ** 2 + 1 / sg ** 2)
-            A[i, j] -= N * Ii * Ij / sN ** 2
-            bvec[i] += N / sg ** 2
-        if np.all(np.diag(A) > 0):
-            g = np.linalg.solve(A, bvec)
-    for (im, valid, wgt), gk in zip(warped, g):
-        acc += im * gk * wgt[..., None]; wsum += wgt
-    pano = np.where(wsum[..., None] > 0, acc / np.maximum(wsum, 1e-9)[..., None], 0)
-    # seam consistency: mean abs difference of the gain-compensated pairs on their overlaps
-    diffs, dpairs = [], []
-    for i, j in itertools.combinations(range(len(shots)), 2):
-        ov = warped[i][1] & warped[j][1]
-        if ov.sum() > 1000:
-            diffs.append(float(np.abs(warped[i][0][ov] * g[i] - warped[j][0][ov] * g[j]).mean()))
-            dpairs.append([i, j])
-    coverage = float((wsum > 0).mean())
-    return np.clip(pano, 0, 255).astype(np.uint8), dict(gains=[float(x) for x in g], overlap_mad=diffs, overlap_pairs=dpairs,
-                                                         overlap_mad_mean=float(np.mean(diffs)) if diffs else None,
-                                                         coverage=coverage, size=[W, H])
+    rows = max(1, min(256, 2_000_000 // (W * n)))
+
+    def tiles():
+        for j in range(0, H, rows):
+            block = slice(j, min(H, j + rows))
+            lat = (np.arange(block.start, block.stop) + 0.5) / H * math.pi
+            rays = np.stack([np.outer(np.sin(lat), np.cos(lon)), np.outer(np.sin(lat), np.sin(lon)),
+                             np.broadcast_to(np.cos(lat)[:, None], (len(lat), W))], -1) @ frame
+            yield block, [_warp(s, rays @ R, model, f, feather)
+                          for s, R, model, f in zip(shots, Rs, lenses, fs)]
+
+    g = _gains(n, tiles()) if gains else np.ones(n)
+    pano = np.zeros((H, W, 3), np.uint8)
+    covered = 0
+    errors, counts = np.zeros((n, n)), np.zeros((n, n))
+    for block, warped in tiles():
+        acc = np.zeros_like(pano[block], dtype=float)
+        wsum = np.zeros(acc.shape[:2])
+        for (im, _, weight), gain in zip(warped, g):
+            acc += im * (gain * weight)[..., None]
+            wsum += weight
+        covered += np.count_nonzero(wsum)
+        pano[block] = np.clip(acc / np.maximum(wsum, 1e-12)[..., None], 0, 255)
+        for i, j, a, b in _overlaps(warped):
+            counts[i, j] += len(a)
+            errors[i, j] += np.abs(a * g[i] - b * g[j]).sum() / 3
+    pairs = np.argwhere(counts > 1000).tolist()
+    diffs = [float(errors[i, j] / counts[i, j]) for i, j in pairs]
+    return pano, dict(gains=g.tolist(), overlap_mad=diffs, overlap_pairs=pairs,
+                      overlap_mad_mean=float(np.mean(diffs)) if diffs else None,
+                      coverage=float(covered / (W * H)), size=[W, H])
