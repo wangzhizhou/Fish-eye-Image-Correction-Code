@@ -10,7 +10,7 @@ Detect the usable lens circle, unwrap a single fisheye, or stitch fisheye views 
 
 Windows: extract the portable ZIP and double-click `Studio.cmd`. Python 3.12 with Tk: install `examples/requirements.txt`, optionally `python -m pip install tkinterdnd2==0.7.0`, then run `python research/improved/fisheye.py gui`.
 
-Open or drop a group of photos together. Choose Single (one corrected view), Matched (overlap), Auto (shared lens selection) or Dual (front/back). If native TkDND is unavailable use Open. Preview refreshes in the background. Export runs again at source resolution; panorama width does not affect Single. FOV is in degrees; blank means fitted in Matched and 180° in Single/Dual. Auto ignores manual FOV. Use the CLI for rig JSON and manual circles.
+Open or drop a group of photos together. Choose Single (one corrected view), Matched (overlap), Auto (shared lens selection) or Dual (front/back). If native TkDND is unavailable use Open. Preview refreshes in the background. Export runs again at source resolution; panorama width does not affect Single. FOV is in degrees; blank means fitted in Matched and 180° in Single/Dual. Auto ignores manual FOV. Use the CLI for rig JSON. The optional Circle field takes original per-eye `CX CY R`. For `dual.png` from the release, use Dual, `190` and `255.5 255.5 250`.
 
 Windows 完整解压后双击 `Studio.cmd`，或按上述 Python 命令运行。一次拖入或打开整组照片，选模式与融合方式，预览自动更新，点 Export 导出 PNG。部分 Tk 9 环境不支持拖放，请使用打开按钮。预览会缩小输入，导出时重新计算，参数可能略有不同。单图不使用拼接宽度与融合选项。
 

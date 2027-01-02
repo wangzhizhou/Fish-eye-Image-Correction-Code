@@ -8,7 +8,12 @@ import cv2
 from fisheye import parser, stitch, prepare, correct, read_image, write_image, _inputs
 
 
-def process(paths, mode, fov, blend, width, dest):
+def process(paths, mode, fov, blend, width, dest, circle_text=''):
+    circle = None
+    if circle_text.strip():
+        circle = list(map(float, circle_text.replace(',', ' ').split()))
+        if len(circle) != 3:
+            raise ValueError('Circle: CX CY R')
     if not paths:
         raise ValueError('Select photos / 请选择照片')
     if mode == 'Single':
@@ -17,10 +22,12 @@ def process(paths, mode, fov, blend, width, dest):
         _inputs(paths, dest)
         im = read_image(paths[0])
         scale = min(1., 960/max(im.shape)) if width == 768 else 1.
-        shot, _ = prepare(im, scale=scale)
+        shot, _ = prepare(im, circle=circle, scale=scale)
         write_image(dest, correct(shot, fov=float(fov or 180)))
         return 'Single · LCCP'
     args = ['stitch', *map(str, paths), '--blend', blend, '--width', str(width), '-o', str(dest)]
+    if circle:
+        args.extend(['--circle', *map(str, circle)])
     if mode == 'Auto':
         args.append('--auto')
     else:
@@ -51,6 +58,12 @@ def launch(smoke=False):
     bar.pack(fill='x')
     status = tk.StringVar(value='Open photos · 单图校正 / 多图拼接 / Auto 自动标定 / Dual 双鱼眼')
     mode, fov, blend, width = [tk.StringVar(value=v) for v in ('Matched', '', 'feather', '2048')]
+    circle_text = tk.StringVar()
+    circle_bar = ttk.Frame(root, padding=(14, 0, 14, 8))
+    circle_bar.pack(fill='x')
+    ttk.Label(circle_bar, text='Circle 圆心与半径  CX CY R').pack(side='left')
+    ttk.Entry(circle_bar, textvariable=circle_text, width=24).pack(side='left', padx=8)
+    ttk.Label(circle_bar, text='Original pixels per eye · 原始单镜头像素，留空自动检测').pack(side='left')
     files = []
     pool = ThreadPoolExecutor(max_workers=1)
     temp = TemporaryDirectory()
@@ -82,7 +95,7 @@ def launch(smoke=False):
                 status.set('FOV: 0 < degrees < 360')
                 return
         task = pool.submit(process, files.copy(), mode.get(), angle, blend.get(),
-                           int(width.get()) if dest else 768, dest or preview)
+                           int(width.get()) if dest else 768, dest or preview, circle_text.get())
 
         def poll():
             nonlocal busy
@@ -134,7 +147,7 @@ def launch(smoke=False):
     ttk.Entry(bar, textvariable=fov, width=6).pack(side='left')
     export = ttk.Button(bar, text='Export 导出', command=save)
     export.pack(side='right')
-    for var in (mode, blend, fov):
+    for var in (mode, blend, fov, circle_text):
         var.trace_add('write', schedule)
     if root.tk.call('tk', 'windowingsystem') == 'aqua':
         root.createcommand('::tk::mac::OpenDocument', lambda *names: select(names))
