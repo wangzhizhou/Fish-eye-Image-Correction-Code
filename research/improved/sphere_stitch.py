@@ -239,12 +239,15 @@ def rig_calibration(shots, lenses, fovs, rotations):
     return dict(R=Rs, frame=np.eye(3)[[2, 0, 1]], lenses=lenses, focals=fs)
 
 
-def _warp(s, rays, lens, f, feather):
+def _warp(s, rays, lens, f, feather, k=0.):
     """Return only actual sensor samples, not the black padded area of a clipped circle."""
     h, w = s.img.shape[:2]
     th = np.arccos(np.clip(rays[..., 2], -1, 1))
     a = np.arctan2(rays[..., 1], rays[..., 0])
     p = theta_to_p(lens, th, f)
+    if k:
+        p = np.minimum(p, 1.25*s.r)
+        p *= 1 + k*(p/s.r)**2
     mx = (s.cx + p * np.cos(a)).astype(np.float32)
     my = (s.cy - p * np.sin(a)).astype(np.float32)
     edge = np.minimum(np.minimum(mx, w-1-mx), np.minimum(my, h-1-my))
@@ -287,7 +290,7 @@ def _gains(n, tiles):
     return np.linalg.solve(A, b)
 
 
-def render(shots, cal, width=None, feather=True, gains=True, lens=None):
+def render(shots, cal, width=None, feather=True, gains=True, lens=None, blend='feather'):
     """Render a 2:1 panorama in strips; missing samples are black, never in the blend."""
     n = len(shots)
     Rs = cal['R']
@@ -308,6 +311,10 @@ def render(shots, cal, width=None, feather=True, gains=True, lens=None):
         raise ValueError('Panorama width must be between 2 and 32766')
     W = width + width % 2
     H = W // 2
+    if blend not in ('feather', 'multiband'):
+        raise ValueError('Unknown blend mode')
+    if blend == 'multiband' and (W < 64 or W*H*n > 40_000_000):
+        raise ValueError('Multiband needs width >=64 and at most 40M pixels across views')
     lon = (np.arange(W) + 0.5) / W * 2 * math.pi
     rows = max(1, min(256, 2_000_000 // (W * n)))
 
@@ -317,11 +324,18 @@ def render(shots, cal, width=None, feather=True, gains=True, lens=None):
             lat = (np.arange(block.start, block.stop) + 0.5) / H * math.pi
             rays = np.stack([np.outer(np.sin(lat), np.cos(lon)), np.outer(np.sin(lat), np.sin(lon)),
                              np.broadcast_to(np.cos(lat)[:, None], (len(lat), W))], -1) @ frame
-            yield block, [_warp(s, rays @ R, model, f, feather)
+            yield block, [_warp(s, rays @ R, model, f, feather, cal.get('radial_k', 0.))
                           for s, R, model, f in zip(shots, Rs, lenses, fs)]
 
-    g = _gains(n, tiles()) if gains else np.ones(n)
+    if blend == 'multiband':
+        from quality import robust_gains, multiband
+        g = robust_gains(n, tiles()) if gains else np.ones(n)
+    else:
+        g = _gains(n, tiles()) if gains else np.ones(n)
     pano = np.zeros((H, W, 3), np.uint8)
+    if blend == 'multiband':
+        images = np.zeros((n, H, W, 3), np.uint8)
+        masks = np.zeros((n, H, W), np.uint8)
     covered = 0
     errors, counts = np.zeros((n, n)), np.zeros((n, n))
     for block, warped in tiles():
@@ -330,11 +344,35 @@ def render(shots, cal, width=None, feather=True, gains=True, lens=None):
         for (im, _, weight), gain in zip(warped, g):
             acc += im * (gain * weight)[..., None]
             wsum += weight
+        if blend == 'multiband':
+            for i, (im, valid, _) in enumerate(warped):
+                images[i, block] = np.clip(im*g[i], 0, 255)
+                masks[i, block] = valid.astype('uint8')*255
         covered += np.count_nonzero(wsum)
         pano[block] = np.clip(acc / np.maximum(wsum, 1e-12)[..., None], 0, 255)
         for i, j, a, b in _overlaps(warped):
             counts[i, j] += len(a)
             errors[i, j] += np.abs(a * g[i] - b * g[j]).sum() / 3
+    if blend == 'multiband':
+        mixed, valid = multiband(images, masks)
+        use = valid & (np.count_nonzero(masks, axis=0) > 1)
+        # Keep the smooth, feathered illumination field. Remove low-frequency
+        # seam offsets (notably sky vignetting) with normalized periodic blur.
+        sigma = max(2., W/120)
+        pad = int(4*sigma)
+        delta = mixed.astype(np.float32) - pano
+        delta[~use] = 0
+        field = cv2.copyMakeBorder(np.dstack((delta, use.astype('float32'))),
+                                   0, 0, pad, pad, cv2.BORDER_WRAP)
+        low = cv2.GaussianBlur(field, (0, 0), sigma)[:, pad:-pad]
+        detail = delta - low[..., :3] / np.maximum(low[..., 3:], .01)
+        ramp = np.minimum(1., cv2.distanceTransform(use.astype('uint8'), cv2.DIST_L2, 3)/sigma)
+        # Suppress seam detail in bright, smooth sky where a hard transition
+        # is more visible than a small alignment error.
+        gray = cv2.cvtColor(pano, cv2.COLOR_BGR2GRAY).astype('float32')
+        texture = cv2.GaussianBlur(np.abs(gray-cv2.GaussianBlur(gray, (0, 0), 2)), (0, 0), 3)
+        ramp *= np.clip((160-gray)/60 + texture/5, 0., 1.)
+        pano[:] = np.clip(np.rint(pano + detail*ramp[..., None]), 0, 255)
     pairs = np.argwhere(counts > 1000).tolist()
     diffs = [float(errors[i, j] / counts[i, j]) for i, j in pairs]
     return pano, dict(gains=g.tolist(), overlap_mad=diffs, overlap_pairs=pairs,

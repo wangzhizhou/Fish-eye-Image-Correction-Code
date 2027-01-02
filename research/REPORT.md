@@ -199,6 +199,8 @@ flowchart LR
 
 ### 3.3 合成实验（实验 E2，**合成数据**，GT 圆心 (410.3, 297.6)，r=260，800×600）
 
+[v1.4 勘误及复测](results/V14.md)：E2 阈值扫描和 E3 中 improved 实际为 N=18，非 N=5。下文源码缺陷按历史基线记录。
+
 源码复刻版 N=5、t=40，三个随机种子（metrics/vals_E2_synthetic_sweeps.csv）：
 
 | 条件 | 源码 VALS 中心误差 (px) | 源码半径误差 | 改进版 VALS 中心误差 | 改进版半径误差 |

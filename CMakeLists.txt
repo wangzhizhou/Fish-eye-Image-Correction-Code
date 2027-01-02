@@ -1,5 +1,5 @@
 # Cross-platform build of
-#   navigator      - the ORIGINAL program/ sources, unchanged (needs OpenCV 4.x: it uses C headers
+#   navigator      - historical program/ with safety guards (needs OpenCV 4.x: it uses C headers
 #                    such as highgui_c.h that OpenCV 5 removed)
 #   harness        - research/cpp_harness: non-interactive driver around the original sources
 #   improved_cli   - research/improved/cpp: improved implementation (OpenCV 4.x or 5.x)
@@ -60,6 +60,9 @@ endif()
 set(IMG1 ${REPO}/ImagesForTest/1/1.JPG)
 if(FISHEYE_BUILD_ORIGINAL)
   # `-h` prints the help and exits before any window is created
+  add_test(NAME missing_args COMMAND navigator)
+  add_test(NAME missing_image COMMAND navigator nonexistent-input.jpg)
+  set_tests_properties(missing_args missing_image PROPERTIES WILL_FAIL TRUE TIMEOUT 5)
   add_test(NAME original_navigator_help COMMAND navigator -h)
   set_tests_properties(original_navigator_help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: navigator")
 
@@ -75,6 +78,8 @@ endif()
 if(FISHEYE_BUILD_IMPROVED)
   add_test(NAME improved_statics COMMAND improved_cli statics)
   foreach(lens STEREOGRAPHIC EQUIDISTANCE EQUISOLID ORTHOGONAL)
+    add_test(NAME invalid_step_${lens} COMMAND improved_cli roundtrip step=0 cx=945 cy=634 r=623 lens=${lens})
+    set_tests_properties(invalid_step_${lens} PROPERTIES WILL_FAIL TRUE TIMEOUT 5)
     add_test(NAME improved_roundtrip_${lens}
       COMMAND improved_cli roundtrip out=${T}/rt_${lens}.txt check=1 step=5 cx=945 cy=634 r=623 lens=${lens})
   endforeach()

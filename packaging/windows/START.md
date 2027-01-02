@@ -1,8 +1,8 @@
 # Fish-eye Toolkit | Windows x64
 
-Extract the **entire ZIP** to a writable folder. Keep `fisheye.exe` next to `_internal`. Open PowerShell there; this is a console program, not a double-click GUI. No separate Python, OpenCV SDK or `opencv_world330.dll` is required. Use your own image paths instead of the placeholders below. Existing output files are replaced.
+Extract the **entire ZIP** to a writable folder. Keep `fisheye.exe` next to `_internal`. Open PowerShell there; double-click `Studio.cmd` or run `.\fisheye.exe gui` for desktop preview. Drop photos together, choose Matched, Auto, Single or Dual, then Export. Auto fits shared optics; multiband uses more RAM. No separate Python, OpenCV SDK or `opencv_world330.dll` is required. Use your own image paths instead of the placeholders below. Existing output files are replaced.
 
-请完整解压，保留 `_internal` 目录，在解压后的 `fisheye` 文件夹打开 PowerShell。无需安装 Python、OpenCV 或旧版 DLL。这是命令行工具，不是双击启动的 GUI。以下文件名请替换为实际路径；输出文件如已存在将被覆盖。
+请完整解压，保留 `_internal` 目录，在解压后的 `fisheye` 文件夹打开 PowerShell。无需安装 Python、OpenCV 或旧版 DLL。双击 `Studio.cmd` 或运行 `.\fisheye.exe gui` 打开桌面版。一次打开或拖入整组照片，选择 Single 单张、Matched 多张、Auto 自标定或 Dual 双鱼眼。参数调整后自动预览，点击 Export 导出。Auto 忽略手填视场，multiband 融合需要更多内存。以下文件名请替换为实际路径；输出文件如已存在将被覆盖。
 
 ```powershell
 .\fisheye.exe --help

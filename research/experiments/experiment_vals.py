@@ -14,6 +14,7 @@ from _common import plt, savefig, savejson, savecsv, repo_path, C
 from kasa import FITTERS
 from vals import synthetic_fisheye, synthetic_edge_points, vals_source, vals_improved
 
+IMPROVED_N = 18
 QUICK = "--quick" in sys.argv
 TRIALS = 20 if QUICK else 100
 
@@ -98,10 +99,10 @@ def exp_vals_synth():
         for thr in (5, 10, 20, 30, 40, 60, 80, 100, 120):
             for s, img in zip(seeds, imgs):
                 for algo, fn in (("source", lambda: vals_source(img, thr, 5)),
-                                 ("improved", lambda: vals_improved(img, thr))):
+                                 ("improved", lambda: vals_improved(img, thr, N=IMPROVED_N))):
                     r = fn()
                     ce, re_ = _err(r)
-                    rows.append(dict(sweep="threshold", cond=cname, N=5, threshold=thr, seed=s, ok=r.ok,
+                    rows.append(dict(sweep="threshold", cond=cname, N=5 if algo == 'source' else IMPROVED_N, threshold=thr, seed=s, ok=r.ok,
                                      center_err=ce, radius_err=re_, pairs=len(r.distances),
                                      valid_pairs=len(r.valid_points) // 2, algo=algo))
     print(f"   {len(rows)} runs in {time.time() - t0:.1f}s")
@@ -124,7 +125,7 @@ def exp_vals_synth():
             axs[1, 1].plot(Ts, fr, ls=ls, marker="o", ms=4, color=C[k])
     axs[0, 0].set(yscale="log", xlabel="N (2N scan directions), threshold=40", ylabel="median centre error (px)")
     axs[1, 0].set(xlabel="N", ylabel="failure rate")
-    axs[0, 1].set(yscale="log", xlabel="threshold (N=5); dashed = improved VALS", ylabel="median centre error (px)")
+    axs[0, 1].set(yscale="log", xlabel="threshold (source N=5; dashed improved N=18)", ylabel="median centre error (px)")
     axs[1, 1].set(xlabel="threshold", ylabel="failure rate")
     axs[0, 0].legend(fontsize=7); axs[0, 1].legend(fontsize=7)
     fig.suptitle("VALS source port on SYNTHETIC fisheye images (GT cx=410.3, cy=297.6, r=260)")
@@ -164,8 +165,8 @@ def exp_vals_real():
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         for thr in sorted(set(ts + [10, 20, 30, 40, 60])):
             for algo in ("source", "improved"):
-                r = vals_source(gray, thr, N) if algo == "source" else vals_improved(gray, thr)
-                rows.append(dict(set=k, image=f"ImagesForTest/{k}/1.JPG", h=img.shape[0], w=img.shape[1], N=N,
+                r = vals_source(gray, thr, N) if algo == "source" else vals_improved(gray, thr, N=IMPROVED_N)
+                rows.append(dict(set=k, image=f"ImagesForTest/{k}/1.JPG", h=img.shape[0], w=img.shape[1], N=N if algo == 'source' else IMPROVED_N,
                                  threshold=thr, listed_in_valid_params=thr in ts, algo=algo, ok=r.ok,
                                  cx=r.center[0] if r.ok else np.nan, cy=r.center[1] if r.ok else np.nan,
                                  r=r.radius if r.ok else np.nan, pairs=len(r.distances),

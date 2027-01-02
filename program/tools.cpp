@@ -23,8 +23,8 @@ bool tools::readImage(vector<string> imagePaths)
 			Mat image = cv::imread(fileNames[i], cv::IMREAD_COLOR);
 			if (image.empty())
 			{
-				Tip("Failed to read in a image.");
-				Tip("");
+				Tip("Cannot read " + fileNames[i]);
+				images.clear();
 				return false;
 			}
 			cout <<"\t"<<fileNames[i] << endl;
@@ -47,9 +47,7 @@ void tools::Tip(string message)
 {
 	if (message.empty())
 	{
-		cout << "Press \"Enter\" to exit ...";
-		getchar();
-		exit(0);
+		return;
 	}
 	else
 	{
