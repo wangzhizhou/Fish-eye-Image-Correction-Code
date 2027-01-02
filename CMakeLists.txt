@@ -50,7 +50,8 @@ endif()
 # ------------------------------------------------------------------ improved implementation
 if(FISHEYE_BUILD_IMPROVED)
   add_executable(improved_cli research/improved/cpp/fisheye_improved.cpp research/improved/cpp/improved_cli.cpp)
-  target_link_libraries(improved_cli PRIVATE ${OpenCV_LIBS})
+  # The toolkit only reads still images. Do not pull videoio/FFmpeg/GUI into this binary.
+  target_link_libraries(improved_cli PRIVATE opencv_core opencv_imgproc opencv_imgcodecs)
   target_include_directories(improved_cli PRIVATE ${OpenCV_INCLUDE_DIRS})
   set_target_properties(improved_cli PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 endif()

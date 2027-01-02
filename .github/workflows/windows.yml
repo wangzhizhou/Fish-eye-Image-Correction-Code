@@ -1,0 +1,72 @@
+name: Portable Windows toolkit
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, 'feature/**']
+    paths:
+      - 'research/improved/**'
+      - 'research/src/**'
+      - 'packaging/windows/**'
+      - 'examples/**'
+      - 'docs/**'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Freeze the Python toolkit (no GUI or system OpenCV)
+        run: |
+          python -m venv .buildenv
+          .\.buildenv\Scripts\python -m pip install --only-binary=:all: -r packaging/windows/requirements.txt
+          .\.buildenv\Scripts\python -m PyInstaller --clean --noconfirm --onedir --console --name fisheye --paths research/src --paths research/improved research/improved/fisheye.py
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          Copy-Item LICENSE, packaging/windows/START.md, examples/dual.json -Destination dist/fisheye
+          Copy-Item docs -Recurse -Destination dist/fisheye
+          .\.buildenv\Scripts\python packaging/windows/notices.py dist/fisheye
+          if ($LASTEXITCODE) { throw 'License collection failed' }
+          git rev-parse HEAD | Set-Content dist/fisheye/REVISION.txt
+          Compress-Archive -Path dist/fisheye -DestinationPath fisheye-windows-x64.zip
+      - name: Test the extracted archive without Python or OpenCV on PATH
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'portable 测试'
+          Expand-Archive fisheye-windows-x64.zip -DestinationPath $dest
+          $exe = Join-Path $dest 'fisheye/fisheye.exe'
+          .\.buildenv\Scripts\python examples/dual.py
+          if ($LASTEXITCODE) { throw 'Could not generate synthetic rig' }
+          $env:Path = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:PYTHONPATH = ''
+          $env:PYTHONHOME = ''
+          $inputFile = Join-Path $dest '测试 image.JPG'
+          Copy-Item ImagesForTest/1/1.JPG $inputFile
+          & $exe --help
+          if ($LASTEXITCODE) { throw 'Startup failed' }
+          $circle = & $exe detect $inputFile | ConvertFrom-Json
+          if ($LASTEXITCODE -or $circle.circle[2] -lt 600) { throw 'Circle detection failed' }
+          & $exe correct $inputFile --fov 183 -o single.png
+          if ($LASTEXITCODE -or !(Test-Path single.png)) { throw 'Correction failed' }
+          $result = & $exe stitch ImagesForTest/8 --scale 0.5 --width 800 -o pano.png | ConvertFrom-Json
+          if ($LASTEXITCODE -or $result.coverage -lt 0.80 -or !(Test-Path pano.png)) { throw 'Cropped stitching failed' }
+          & $exe stitch $inputFile ImagesForTest/1/2.JPG --dual --fov 190 --width 600 -o dual.png
+          if ($LASTEXITCODE -or !(Test-Path dual.png)) { throw 'Dual rendering failed' }
+          $rig = Join-Path $dest 'fisheye/dual.json'
+          $known = & $exe stitch build/examples/dual.png --rig $rig --width 600 -o known.png | ConvertFrom-Json
+          if ($LASTEXITCODE -or $known.coverage -lt 0.99 -or !(Test-Path known.png)) { throw 'Calibrated rig failed' }
+          Get-FileHash fisheye-windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-windows-x64
+          path: fisheye-windows-x64.zip
+          if-no-files-found: error

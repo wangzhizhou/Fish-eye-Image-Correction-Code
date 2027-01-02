@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from kasa import geometric_fit  # noqa: E402
+from kasa import geometric_fit, ransac_kasa  # noqa: E402
 
 
 @dataclass
@@ -48,6 +48,8 @@ def refine_circle(gray: np.ndarray, cx: float, cy: float, r: float, n_angles: in
     res = RadialResult(False, n_angles=n_angles)
     for it in range(iters):
         lo, hi = (first_lo, first_hi) if it == 0 else (r_lo, r_hi)   # wide first pass: coarse r may be far off
+        if not np.isfinite(r) or r < 20 or r > math.hypot(H, W):
+            return RadialResult(False)
         radii = np.arange(lo * r, hi * r, step, dtype=np.float64)
         ang = (np.arange(n_angles) + 0.5) * 2 * math.pi / n_angles
         # tangential window of +-0.5 * (2pi/n_angles) split in `tang` sub-rays
@@ -76,6 +78,8 @@ def refine_circle(gray: np.ndarray, cx: float, cy: float, r: float, n_angles: in
                 if vi.size > 40:
                     seg = sm[a_, vi[-max(8, vi.size // 5):]]
                     lv.append(np.median(seg)); sd.append(np.std(seg))
+            if not lv:
+                return res
             bg, nz = float(np.median(lv)), float(np.median(sd))
             bg_thr = bg + max(6 * nz, 2.0)
         # outermost departure from the background level (scene edges inside the circle can be
@@ -134,3 +138,64 @@ def detect_circle(gray: np.ndarray, threshold="auto", **kw) -> RadialResult:
         H, W = gray.shape
         return refine_circle(gray, W / 2, H / 2, min(H, W) / 2, **kw)
     return refine_circle(gray, v.center[0], v.center[1], v.radius, **kw)
+
+
+def _partial_circle(gray):
+    """Fit separated arcs of a clipped lens with dark exterior. Never use the frame as a rim."""
+    h, w = gray.shape
+    blurred = cv2.GaussianBlur(gray, (5, 5), 1)
+    background = np.percentile(blurred, 1)
+    mask = (blurred > background + 14).astype('uint8')
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    outline = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(outline) < 0.45 * w * h:
+        return None
+    # Keep only the first/last foreground per scanline. Dark trees, etc.
+    # can otherwise contribute long internal excursions of the contour.
+    mask.fill(0)
+    cv2.drawContours(mask, [outline], -1, 1, cv2.FILLED)
+    x, y = outline[:, 0].T
+    outer = ((mask.argmax(0)[x] == y) | (mask[::-1].argmax(0)[x] == h-1-y) |
+             (mask.argmax(1)[y] == x) | (mask[:, ::-1].argmax(1)[y] == w-1-x))
+    points = outline[outer & (x > 2) & (x < w-3) & (y > 2) & (y < h-3), 0]
+    if len(points) < 0.25 * min(w, h):
+        return None
+    tol = max(2., 0.006 * max(w, h))
+    seed = ransac_kasa(points, thresh=tol)
+    if not seed.ok:
+        return None
+    keep = np.abs(seed.residuals(points)) < tol
+    if keep.mean() < 0.55:
+        return None
+    fit = geometric_fit(points[keep], init=seed, loss='huber')
+    if not (fit.ok and 0 < fit.cx < w and 0 < fit.cy < h and min(w, h)/2 < fit.r < math.hypot(w, h)):
+        return None
+    # A lone short arc can give a precise but entirely wrong radius. Require
+    # angular support on opposing sides of the optical centre.
+    dx, dy = points[keep].T - np.array([[fit.cx], [fit.cy]])
+    angles = np.arctan2(dy, dx)
+    bins = np.histogram(angles, bins=36, range=(-math.pi, math.pi))[0]
+    if np.count_nonzero(bins >= 3) < 8 or np.linalg.norm([np.cos(angles).mean(), np.sin(angles).mean()]) > 0.55:
+        return None
+    return fit.cx, fit.cy, fit.r
+
+
+def estimate_circle(gray):
+    """Toolkit detector. Return (cx, cy, radius, method) in input pixels or fail explicitly."""
+    h, w = gray.shape
+    if min(h, w) < 64:
+        raise ValueError('Image too small for circle detection; supply a calibrated circle')
+    scale = min(1., 1280 / max(w, h))
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
+    result = detect_circle(small)
+    if result.reliable:
+        cx, cy, r, method = result.cx, result.cy, result.r, 'radial'
+    else:
+        partial = _partial_circle(small)
+        if partial is None:
+            raise ValueError('No reliable circular rim; provide --circle CX CY R or a calibrated --rig')
+        cx, cy, r = partial
+        method = 'partial-arcs'
+    return (cx + 0.5) / scale - 0.5, (cy + 0.5) / scale - 0.5, r / scale, method

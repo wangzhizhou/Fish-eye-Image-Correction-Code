@@ -1,0 +1,5 @@
+# Portable CPU-only Windows x64 build, CPython 3.12. No system OpenCV needed.
+numpy==2.2.6
+scipy==1.15.3
+opencv-python-headless==4.12.0.88
+pyinstaller==6.16.0

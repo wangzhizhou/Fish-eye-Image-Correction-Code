@@ -1,179 +1,93 @@
-# Fish-eye-Image-Correction-Code
+# Fish-eye Image Correction Code
 
-- Initially, this project was built to provide support for my thesis which titled "Correction of single circular fisheye image".
-And It has been published on the `Journal Of Computer Application(ISSN 1001-9081)`. 
-Even if not so good, it is the first thesis I wrote by myself. I try my best to do that well.
+Detect the usable lens circle, unwrap a single fisheye, or stitch fisheye views into a 2:1 panorama. The new **Python / Windows toolkit** is non-interactive. The historical C++ application is preserved for comparison.
 
-- When I graduated from Tianjin University, I expanded the project. 
-The purpose is to provide the facts for my graduation thesis. 
-Its title called `Research of Panoramic Roaming System Based on Fisheye Images`.
+**[Windows x64 release](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/releases)** · [Python examples](examples/) · [Projection math](docs/geometry.md) · [中文数学原理](docs/geometry.zh-CN.md) · [研究报告](research/REPORT.md)
 
-- And you can find all these two thesis in this project, under the directory: `paper/`. 
-Theory and practice are not always the same. 
-The paper just provides a way of thinking, but not all of it. 
-That's just my bad thought. So I wish someone can help me to improve this project, or just give me some advice. That's all.
+中文快速上手：Windows 用户下载发行版中的 `fisheye-windows-x64.zip`，完整解压后按 [START.md](packaging/windows/START.md) 在 PowerShell 运行。其他平台可用下方 Python 命令，无需编译 C++ 或拉取 OpenCV 子模块。普通拼接适合固定视点的重叠照片；`--dual` 适合正立、背对背的双鱼眼，`--rig` 可逐镜头指定标定数据。未覆盖的区域保留黑色。
 
-## The basic features of the project:
+## Use the toolkit
 
-You can use this program to carry out basic experiments for circular fisheye images:
+### Windows x64, without installing Python or the OpenCV SDK
 
-* Circular Area Parameters Extration.
-* Image Correction.
-* Stitching corrected images into a panorama.
-* navigate the produced panorama.
+Extract the **whole** `fisheye-windows-x64.zip`, including `_internal`. Open PowerShell in the extracted `fisheye` directory. This is a command-line tool, not the old GUI. Use your own photo paths:
 
-User experience is not so good, it only has basic functions.
+```powershell
+.\fisheye.exe --help
+.\fisheye.exe detect "photo.jpg"
+.\fisheye.exe correct "photo.jpg" --fov 183 -o single.png
+.\fisheye.exe stitch "photos" --scale 0.5 -o panorama.png
+```
 
-## The demo video play
+See the [Windows guide](packaging/windows/START.md). The [build workflow](.github/workflows/windows.yml) tests the extracted archive on Windows. Binaries are unsigned; verify the release checksum.
 
-[![demo vide](https://img.youtube.com/vi/4rHV4EqkvDQ/0.jpg)](https://www.youtube.com/watch?v=4rHV4EqkvDQ)
+### Python, with the sample images
 
-## How to use this project
+Use Python 3.12 in a virtual environment. A normal clone is enough. From the repository root:
 
-1. pre-requirements: 
-    - required: 
-        - [**install clang++ compiler**](https://clang.llvm.org/cxx_status.html)
-            - MacOS: you can install Xcode to get the clang++ available automaticlly
-            - Linux: install clang is not so diffcult, do some research yourself.
-            ```bash
-            $ sudo apt-get install -y clang git cmake
-            ```
-        - [**install cmake build tool**](https://cmake.org/download/)
-    - optional:
-        - [**visual studio code**](https://code.visualstudio.com/)
+```sh
+python -m pip install -r examples/requirements.txt
+python examples/quickstart.py
+python examples/dual.py
+```
 
-2. clone repo into you local disk as follow: 
+Look in `build/examples/` for a corrected image, the panoramas from sets 1 and 8, synthetic front and rear images, and a stitched dual-fisheye test grid. The scripts show the Python API. To run the same CLI as the Windows build:
 
-    ```bash
-    git clone --recurse-submodules https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code.git
-    ```
-    this repo have three opencv source repos as submoudle, 
-    fetch opencv repos may cost some time, 
-    if you live in chinese mainland, `github.com` maybe blocked, 
-    please notice these problem
-3. change working directory into local repo, build successfully and run program:
+```sh
+python research/improved/fisheye.py detect ImagesForTest/1/1.JPG
+python research/improved/fisheye.py correct ImagesForTest/1/1.JPG --lens EQUISOLID --fov 183 -o single.png
+python research/improved/fisheye.py stitch ImagesForTest/1/1.JPG ImagesForTest/1/2.JPG --scale 0.5 -o pair.png
+python research/improved/fisheye.py stitch ImagesForTest/8 --scale 0.5 --width 1200 -o cropped.png
+python research/improved/fisheye.py stitch ImagesForTest/9 --scale 0.33 --width 1200 -o courtyard.png
+python research/improved/fisheye.py stitch build/examples/front.png build/examples/back.png --dual --fov 190 --circle 255.5 255.5 250 -o dual.png
+python research/improved/fisheye.py stitch build/examples/dual.png --rig examples/dual.json -o rig.png
+```
 
-    ```bash
-    cd Fish-eye-Image-Correction-Code/ && ./build.sh && ./run.sh
-    ```
+### Choose the right mode
 
-    `run.sh` script use the `ImagesForTest/1/*jpg` images as demonstration.
+| Input | Command | Requirements |
+|---|---|---|
+| One circular photo | `detect` or `correct` | A visible rim or a manual `--circle CX CY R` for correction. A single cylindrical view covers at most the front hemisphere. |
+| Two or more overlapping fisheyes | `stitch` | Pass ordered files or one input-only folder (sorted by filename). Equal sizes, shared focal length, fixed viewpoint, connected overlaps. No fixed four-image limit; matching all pairs costs O(N²). |
+| Opposing front/back lenses | `stitch --dual` | Two upright images, or one even-width frame with front on the left and rear on the right. Assumes a 180° yaw between cameras; no feature matches required. |
+| Known multi-camera calibration | `stitch --rig cameras.json` | One entry per view, in input order. Also accepts one side-by-side frame for two cameras. Replace the example [intrinsics and rotations](examples/dual.json) with your own. |
+
+- `--fov` and `--omega` are **degrees**. The lens defaults to `EQUISOLID`; `EQUIDISTANCE`, `STEREOGRAPHIC` and `ORTHOGONAL` are also available. The `183` above is an estimate for the first sample set, not a universal setting. Single and dual modes default to 180°. Matched mode fits a shared focal length unless you give `--fov`, which fixes it using the mean circle radius.
+- Use original, **per-eye** pixel coordinates for `--circle` and JSON, even with `--scale`. Reported circles refer to the resized input. `--scale` reduces memory and feature matching cost. Keep source dimensions and `--width` below 32767. The renderer works in strips.
+- When radial detection is unreliable, the toolkit attempts a robust fit to separated visible arcs against a dark background. A very short arc cannot establish a reliable circle: give a known circle or rig instead. Cropped sensor boundaries and lens visibility both limit sampling and gain estimation. `--no-gains` disables exposure compensation.
+- `coverage` in the JSON output is the fraction of panorama pixels receiving a sample. Missing regions stay black; moving objects, parallax and inaccurate calibration can still cause ghosting. This is not automatic dual-camera calibration or a way to recreate missing content. Output paths are overwritten. Run `stitch --help` for options.
+
+## Research and tests
+
+The project started as support for my paper **Correction of Single Circular Fisheye Image**, published in the Journal of Computer Applications, and grew into my Tianjin University graduation thesis **Research of Panoramic Roaming System Based on Fisheye Images**. Both originals, the slides and the demo are in [Paper/](Paper/). The [derivation](docs/geometry.md) explains where the historical code differs from the paper, including the inverse of `getPhi`. See [research/](research/) for the Python port, symbolic verification, synthetic truth and real-image comparisons, and [revision notes](research/PAPER_REVISION.md) for limitations and corrections.
+
+```sh
+python -m pip install -r research/requirements.txt
+python -m pytest -q research/tests
+```
+
+The suite includes real two-view and cropped four-view stitching, a calibrated five-camera case, dual inputs and failure paths. Some comparisons require separate local C++ binaries; see [research/README.md](research/README.md). The original reports under `research/results/` are historical measurements, not guarantees for new inputs.
 
 ### Cross-platform build with CMake (macOS / Linux / Windows)
 
-Uses an installed OpenCV instead of building it from the submodules. The original `program/`
-needs **OpenCV 4.x** (it includes `highgui_c.h`, removed in OpenCV 5); the improved code under
-`research/improved` builds with 4.x or 5.x.
+This is the **separate C++ path**. Install OpenCV development files (e.g. `brew install opencv@4`, `sudo apt-get install libopencv-dev` or `choco install opencv --version=4.10.0`). A Python wheel alone is not a C++ SDK. With CMake 3.20+:
 
-```bash
-# macOS: brew install opencv@4    Linux: sudo apt-get install libopencv-dev    Windows: choco install opencv --version=4.10.0
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release        # add -DOpenCV_DIR=<dir with OpenCVConfig.cmake> if not found
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure  # non-interactive tests, no GUI needed
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Targets: `navigator` (the original program, unchanged), `harness` (non-interactive driver around the
-original sources), `improved_cli` (improved implementation). CI: `.github/workflows/ci.yml`.
+If needed, add `-DOpenCV_DIR=<directory containing OpenCVConfig.cmake>`. The historical `navigator` and `harness` require OpenCV 4.x; `improved_cli` builds with 4.x or 5.x and provides correction, mapping and viewer experiments, **not** the toolkit's `stitch` command. Its arguments use radians. See [CI](.github/workflows/ci.yml).
 
-### Basic situation
+### Historical demo
 
-* this program is build on MacOS, if you use it on Windows/Linux, maybe you should make some changes of configs or scipts.
-Windows platform can use the Linux subsystem, so the changes maybe not so much. and you can make it done. If you need some help, just make me know. ;-D
+The original GUI selects a circle on the first picture, applies Correction3, calls OpenCV Stitcher twice, then navigates the result. It has [known issues](research/REPORT.md#12-源码-bug-与风险清单); use the toolkit for new processing. [Slider settings](ImagesForTest/valid_params.txt) and the legacy `build.sh` (OpenCV source submodules required) / `run.sh` apply only to that demo.
 
-* recently, I have upgraded the opencv version to 4.9.0, add scripts to build opencv dynamic libs automaticlly.
+[Demo video](https://www.youtube.com/watch?v=4rHV4EqkvDQ) · [Original](resources/1.JPG) · [Corrected](resources/corrected0.jpg) · [Viewer](resources/navigate.png)
 
-* when the build completed, there will be a program named `navigator` under directory `product/`, and you can use it to explore.
+![Original stitched panorama](resources/panorama.jpg)
 
-* you can also use visual studio code to build、debug and run the navigator program.
+## License
 
-* opencv source code repo has beed added as three git submodules, but this project only use the main repo.
-so you can run the `build.sh` in console to build opencv dynamic libs which be generated in local disk under directory `opencv_install/`
-This can help me upgrade opencv version easily.
-
-* you can find some circular fisheye images for testing under the directory: `ImagesForTest/`. 
-Only first six directory can be processed by this project, every directory contain four circular fisheye images.
-
-* Because the process of images stitching may fail, you can use the parameters in the file `ImagesForTest/valid_params.txt` during the processing of extracting circular area step.
-
-### Sample Processing
-
-OK! Probably like this. Here is a sample processing.
-
-#### The original images
-![image1](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/1.JPG)
-![image2](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/2.JPG)
-![image3](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/3.JPG)
-![image4](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/4.JPG)
-
-#### The corrected images
-![corrected1](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/corrected0.jpg)
-![corrected2](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/corrected1.jpg)
-![corrected3](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/corrected2.jpg)
-![corrected4](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/corrected3.jpg)
-
-#### The stitched panorama
-![panorama](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/panorama.jpg)
-
-#### navigate the panorama
-![navigate](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/blob/master/resources/navigate.png)
-
-**The project is in developing, so it may be updated sometime when I feel there should be added something. If you have any question, please connect author or fire an issue on this repo. I will be very happy if I know you are interested in this project. ;-D**
-
-
-## The project directory tree struct is as follow:
-
-```bash
-.
-├── ImagesForTest
-│   ├── 1
-│   ├── 2
-│   ├── 3
-│   ├── 4
-│   ├── 5
-│   ├── 6
-│   ├── 7
-│   ├── 8
-│   ├── 9
-│   ├── other
-│   └── valid_params.txt
-├── README.md
-├── build.sh
-├── opencv
-│   ├── contrib
-│   ├── extra
-│   └── main
-├── paper
-│   ├── 毕业答辩.pptx
-│   ├── 处理过程演示视频.mp4
-│   ├── 单幅圆形鱼眼图像的校正.pdf
-│   └── 鱼眼成像全景漫游系统的研究.docx
-├── product
-├── program
-│   ├── corrector.cpp
-│   ├── corrector.h
-│   ├── findCircleParameter.cpp
-│   ├── findCircleParameter.h
-│   ├── globalInclude.h
-│   ├── imagesStitcher.cpp
-│   ├── imagesStitcher.h
-│   ├── main.cpp
-│   ├── tools.cpp
-│   ├── tools.h
-│   ├── viewer.cpp
-│   └── viewer.h
-├── resources
-│   ├── 1.JPG
-│   ├── 2.JPG
-│   ├── 3.JPG
-│   ├── 4.JPG
-│   ├── corrected0.jpg
-│   ├── corrected1.jpg
-│   ├── corrected2.jpg
-│   ├── corrected3.jpg
-│   ├── navigate.png
-│   └── panorama.jpg
-├── run.sh
-└── setup-vsc.sh
-
-20 directories, 31 files
-```
+[MIT](LICENSE) for the software. Please check the applicable rights for the publications, photos and third-party dependencies separately.
