@@ -59,7 +59,7 @@ void viewer::updataWindow()
 
 	double percent = 0.0;
 
-	int count = dispSize.height / 80;
+	int count = std::max(1, dispSize.height / 80);
 	for (int j = 0; j < dispSize.height; j++)
 	{
 		for (int i = 0; i < dispSize.width; i++)
@@ -94,9 +94,9 @@ void viewer::updataWindow()
 			u = u%_imgOrg.size().width;
 			v = v%_imgOrg.size().height;
 
-			Point pt(v, u);
+			Point pt(u, v);
 
-			if (pt.inside(Rect(0, 0, _imgOrg.size().height, _imgOrg.size().width + 1)))
+			if (pt.inside(Rect(0, 0, _imgOrg.cols, _imgOrg.rows)))
 			{
 				_retImg.at<Vec3b>(j, i) = _imgOrg.at<Vec3b>(v, u);
 				paronomaWithOutline.at<Vec3b>(v, u) = Vec3b(255, 255, 255);

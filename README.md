@@ -1,16 +1,30 @@
 # Fish-eye Image Correction Code
 
-Detect the usable lens circle, unwrap a single fisheye, or stitch fisheye views into a 2:1 panorama. The new **Python / Windows toolkit** is non-interactive. The historical C++ application is preserved for comparison.
+Detect the usable lens circle, unwrap a single fisheye, or stitch fisheye views into a 2:1 panorama. The **Python / Windows toolkit** includes a scriptable CLI and a desktop preview. The historical C++ application is preserved for comparison.
 
 **[Windows x64 release](https://github.com/wangzhizhou/Fish-eye-Image-Correction-Code/releases)** · [Python examples](examples/) · [Projection math](docs/geometry.md) · [中文数学原理](docs/geometry.zh-CN.md) · [研究报告](research/REPORT.md)
 
 中文快速上手：Windows 用户下载发行版中的 `fisheye-windows-x64.zip`，完整解压后按 [START.md](packaging/windows/START.md) 在 PowerShell 运行。其他平台可用下方 Python 命令，无需编译 C++ 或拉取 OpenCV 子模块。普通拼接适合固定视点的重叠照片；`--dual` 适合正立、背对背的双鱼眼，`--rig` 可逐镜头指定标定数据。未覆盖的区域保留黑色。
 
+## 1.4 · Fisheye Studio / 图形界面
+
+Windows: extract the portable ZIP and double-click `Studio.cmd`. Python 3.12 with Tk: install `examples/requirements.txt`, optionally `python -m pip install tkinterdnd2==0.7.0`, then run `python research/improved/fisheye.py gui`.
+
+Open or drop a group of photos together. Choose Single (one corrected view), Matched (overlap), Auto (shared lens selection) or Dual (front/back). If native TkDND is unavailable use Open. Preview refreshes in the background. Export runs again at source resolution; panorama width does not affect Single. FOV is in degrees; blank means fitted in Matched and 180° in Single/Dual. Auto ignores manual FOV. Use the CLI for rig JSON. The optional Circle field takes original per-eye `CX CY R`. For `dual.png` from the release, use Dual, `190` and `255.5 255.5 250`.
+
+Windows 完整解压后双击 `Studio.cmd`，或按上述 Python 命令运行。一次拖入或打开整组照片，选模式与融合方式，预览自动更新，点 Export 导出 PNG。部分 Tk 9 环境不支持拖放，请使用打开按钮。预览会缩小输入，导出时重新计算，参数可能略有不同。单图不使用拼接宽度与融合选项。
+
+```sh
+python research/improved/fisheye.py stitch ImagesForTest/8 --scale 0.5 --width 1200 --auto --blend multiband -o set8.png
+```
+
+`--auto` fits shared optics, not rig extrinsics. `--blend multiband` uses robust exposure, graph-cut seams and multiscale detail. Unlike default strip feathering it stores full warped views (width ≥64 and ≤40 million output pixels summed across cameras); lower width if memory is limited. Neither mode can guarantee removal of ghosting. [English and Chinese validation / 实验与局限](research/results/V14.md).
+
 ## Use the toolkit
 
 ### Windows x64, without installing Python or the OpenCV SDK
 
-Extract the **whole** `fisheye-windows-x64.zip`, including `_internal`. Open PowerShell in the extracted `fisheye` directory. This is a command-line tool, not the old GUI. Use your own photo paths:
+Extract the **whole** `fisheye-windows-x64.zip`, including `_internal`. Open PowerShell in the extracted `fisheye` directory. These commands run the CLI rather than Studio or the old GUI. Use your own photo paths:
 
 ```powershell
 .\fisheye.exe --help
@@ -82,7 +96,7 @@ If needed, add `-DOpenCV_DIR=<directory containing OpenCVConfig.cmake>`. The his
 
 ### Historical demo
 
-The original GUI selects a circle on the first picture, applies Correction3, calls OpenCV Stitcher twice, then navigates the result. It has [known issues](research/REPORT.md#12-源码-bug-与风险清单); use the toolkit for new processing. [Slider settings](ImagesForTest/valid_params.txt) and the legacy `build.sh` (OpenCV source submodules required) / `run.sh` apply only to that demo.
+The historical GUI (with safety fixes in 1.4; use tag v1.3.0 for the earlier C++ source) selects a circle on the first picture, applies Correction3, calls OpenCV Stitcher twice, then navigates the result. It has [known issues](research/REPORT.md#12-源码-bug-与风险清单); use the toolkit for new processing. [Slider settings](ImagesForTest/valid_params.txt) and the legacy `build.sh` (OpenCV source submodules required) / `run.sh` apply only to that demo.
 
 [Demo video](https://www.youtube.com/watch?v=4rHV4EqkvDQ) · [Original](resources/1.JPG) · [Corrected](resources/corrected0.jpg) · [Viewer](resources/navigate.png)
 

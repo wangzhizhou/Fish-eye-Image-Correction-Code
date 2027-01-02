@@ -798,6 +798,9 @@ void findCircleParameter::revisedScanLineMethod(Mat imgOrg, Point2i& center, int
 		mean += *iter;
 		iter++;
 	}
+	center = Point(-1, -1);
+	radius = -1;
+	if (distance.empty()) return;
 	mean /= distance.size();
 
 	vector<Point> validPoints;
@@ -812,8 +815,11 @@ void findCircleParameter::revisedScanLineMethod(Mat imgOrg, Point2i& center, int
 
 	//figure out the center and radius of the circle with Kasa method
 
-	if (!CircleFitByKasa(validPoints, center, radius))
+	if (!CircleFitByKasa(validPoints, center, radius) || !center.inside(Rect(0,0,src.cols,src.rows)) ||
+		radius < 1 || radius > std::hypot(src.cols, src.rows))
 	{
+		center = Point(-1, -1);
+		radius = -1;
 		cout << "Revisied LineScan Method Failed, Because the Circle Fit Method failed!" << endl;
 		return;
 	}
@@ -870,6 +876,8 @@ bool findCircleParameter::CircleFitByKasa(vector<Point> validPoints, Point& cent
 	p2 = P.at<double>(1, 0);
 	p3 = P.at<double>(2, 0);
 
+	const double r2 = (p1*p1 + p2*p2) / 4 + p3;
+	if (!(r2 >= 1 && r2 < 1e16 && std::abs(p1) < 2e8 && std::abs(p2) < 2e8)) return false;
 	center.x = p1 / 2;
 	center.y = p2 / 2;
 	radius = sqrt((pow(p1, 2) + pow(p2, 2)) / 4 + p3);

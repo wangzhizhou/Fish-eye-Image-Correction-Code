@@ -92,6 +92,8 @@ def _inputs(paths, output):
 
 
 def stitch(args):
+    if args.auto and (args.lens or args.fov is not None):
+        raise ValueError('--auto selects both lens and FOV')
     paths = _inputs(args.inputs, args.output)
     rig = None
     if args.rig:
@@ -135,17 +137,22 @@ def stitch(args):
     else:
         if len({v.img.shape[:2] for v in shots}) != 1:
             raise ValueError('Shared-focal alignment needs equal image sizes; use --rig for independent cameras')
-        cal = calibrate(shots, lens=lens, fov0=angle, refine_f=args.fov is None)
-        result.update(mode='matched', lens=lens, fov_deg=cal['fov_deg'],
+        if args.auto:
+            from quality import auto_calibrate
+            cal = auto_calibrate(shots)
+            result.update({k: cal[k] for k in ('radial_k', 'validation_count', 'validation_score')})
+        else:
+            cal = calibrate(shots, lens=lens, fov0=angle, refine_f=args.fov is None)
+        result.update(mode='matched', lens=cal['lens'], fov_deg=cal['fov_deg'],
                       within_2px=cal['within_2px'], matches=cal['pool'])
-    pano, info = render(shots, cal, width=args.width, gains=not args.no_gains)
+    pano, info = render(shots, cal, width=args.width, gains=not args.no_gains, blend=args.blend)
     result.update(info)
     write_image(args.output, pano)
     return result
 
 
 def parser():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, epilog='Run gui for the desktop application.')
     cmds = p.add_subparsers(dest='command', required=True)
     detect = cmds.add_parser('detect', help='Estimate a circular or partially clipped lens rim')
     single = cmds.add_parser('correct', help='Unwrap one fisheye to a cylindrical view')
@@ -161,6 +168,8 @@ def parser():
         cmd.add_argument('--scale', type=float, default=1., help='Resize before processing, 0 < scale <= 1')
     multi.add_argument('inputs', type=Path, nargs='+', help='Ordered files or a directory (sorted by name)')
     mode = multi.add_mutually_exclusive_group()
+    multi.add_argument('--blend', choices=['feather', 'multiband'], default='feather')
+    mode.add_argument('--auto', action='store_true', help='Compare shared lenses and fit radial distortion on matched photos')
     mode.add_argument('--dual', action='store_true', help='Upright front/back views; two files or one side-by-side')
     mode.add_argument('--rig', type=Path, help='Per-view calibrated JSON, no feature matching')
     multi.add_argument('--width', type=int, default=2048, help='Panorama width, rounded up to even')
@@ -169,6 +178,11 @@ def parser():
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv in (['gui'], ['gui', '--smoke-test']):
+        from studio import launch
+        launch(smoke=len(argv) == 2)
+        return 0
     args = parser().parse_args(argv)
     try:
         if args.command == 'stitch':

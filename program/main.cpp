@@ -44,19 +44,19 @@ void paserParams(int argc, char **argv)
 	if (imagePaths.empty())
 	{
 		printf("you should enter at least one image to process -_-#\n");
-		exit(0);
+		exit(2);
 	}
 	else
 	{
 		cout << endl << "you selected images as follow:" << endl;
-		for(int i = 0; i <= imagePaths.size(); i++) {
+		for(size_t i = 0; i < imagePaths.size(); i++) {
 			cout<<imagePaths[i]<<endl;
 		}
 	}
 }
 
 // 主程度入口点
-int main(int argc, char **argv)
+int main(int argc, char **argv) try
 {
 	paserParams(argc, argv);
 
@@ -78,7 +78,11 @@ int main(int argc, char **argv)
 
 #pragma region 校正参数设定区
 			params.imgOrg = source_image;
-			findCircleParameter::getCircleParatemer(params.center, params.radius);
+			if (!findCircleParameter::getCircleParatemer(params.center, params.radius) || params.radius <= 0 ||
+				!params.center.inside(Rect(0, 0, source_image.cols, source_image.rows))) {
+				cerr << "Invalid lens circle" << endl;
+				return 1;
+			}
 			params.w_longtitude = PI / 2;
 			params.w_latitude = PI / 2;
 			params.distMap = LATITUDE_LONGTITUDE;
@@ -103,6 +107,7 @@ int main(int argc, char **argv)
 
 			for (int i = 1; i < inputs.size(); i++)
 			{
+				if (inputs[i].size() != inputs[0].size()) return 1;
 				source_image = inputs[i];
 				params.imgOrg = source_image;
 
@@ -114,6 +119,7 @@ int main(int argc, char **argv)
 #pragma endregion
 
 #pragma region 图像接接部分
+	if (outputs.empty()) return 1;
 	vector<Mat> images1, images2;
 	string filenamePath;
 	char suffix[MAX_PATH];
@@ -124,7 +130,7 @@ int main(int argc, char **argv)
 			snprintf(suffix, MAX_PATH, "corrected%d.jpg", i);
 			string tmp(suffix);
 			filenamePath = tmp;
-			imwrite(filenamePath, outputs[i]);
+			if (!imwrite(filenamePath, outputs[i])) return 1;
 		}
 		if (i < outputs.size() - 1)
 			images1.push_back(outputs[i]);
@@ -137,7 +143,7 @@ int main(int argc, char **argv)
 		cout << endl
 			 << "Start Stitch images" << endl;
 
-		Mat tmpRet = stitcher.stitchImages(images1);
+		Mat tmpRet = images1.size() == 1 ? images1.front() : stitcher.stitchImages(images1);
 		images2.insert(images2.begin(), tmpRet.clone());
 		stitcher.stitchImages(images2);
 		stitcher.showPanorama();
@@ -150,8 +156,7 @@ int main(int argc, char **argv)
 
 		if (!panoramaImage.empty())
 		{
-			if (saveResult)
-				imwrite("panorama.jpg", panoramaImage);
+			if (saveResult && !imwrite("panorama.jpg", panoramaImage)) return 1;
 
 			viewer panoViewer(panoramaImage);
 			panoViewer.showWindow();
@@ -159,4 +164,7 @@ int main(int argc, char **argv)
 #pragma endregion
 	}
 	return 0;
+} catch (const std::exception& e) {
+	cerr << e.what() << endl;
+	return 1;
 }

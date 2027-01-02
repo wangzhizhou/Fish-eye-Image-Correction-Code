@@ -90,15 +90,18 @@ int main(int argc, char** argv)
             f.write((const char*)hw, sizeof hw);
             f.write((const char*)mx.data, mx.total() * sizeof(float));
             f.write((const char*)my.data, my.total() * sizeof(float));
+            f.close();
+            if (!f) throw std::runtime_error("cannot write maps");
             return 0;
         }
         if (cmd == "roundtrip") {
             const int step = std::stoi(get(m, "step", "4"));
+            if (step <= 0) throw std::invalid_argument("step must be positive");
             double cs = 0, cmax = 0, is = 0, imax = 0, bu = 0, bv = 0;
             long n = 0;
             const Circle& c = cam.circle;
-            for (int v = (int)std::ceil(c.cy - c.r); v <= (int)std::floor(c.cy + c.r); v += step)
-                for (int u = (int)std::ceil(c.cx - c.r); u <= (int)std::floor(c.cx + c.r); u += step) {
+            for (long long v = (int)std::ceil(c.cy - c.r); v <= (int)std::floor(c.cy + c.r); v += step)
+                for (long long u = (int)std::ceil(c.cx - c.r); u <= (int)std::floor(c.cx + c.r); u += step) {
                     double col, row, u2, v2;
                     if (!fisheyeToOutput(cam, o, u, v, col, row)) continue;
                     if (col < -0.5 || row < -0.5 || col > o.width - 0.5 || row > o.height - 0.5) continue;
@@ -113,10 +116,13 @@ int main(int argc, char** argv)
                     cs += ec; cmax = std::max(cmax, ec); is += ei; imax = std::max(imax, ei); bu += du; bv += dv; n++;
                 }
             std::ofstream f(get(m, "out", "roundtrip.txt"));
+            if (!n) throw std::runtime_error("no valid samples");
             f.precision(10);
             f << "n " << n << "\ncont_mean " << cs / n << "\ncont_max " << cmax << "\nint_mean " << is / n
               << "\nint_max " << imax << "\nbias_u " << bu / n << "\nbias_v " << bv / n
               << "\nwidth " << o.width << "\nheight " << o.height << "\n";
+            f.close();
+            if (!f) throw std::runtime_error("cannot write statistics");
             std::printf("n %ld cont_max %.3e int_mean %.4f bias %.4f %.4f\n", n, cmax, is / n, bu / n, bv / n);
             if (get(m, "check", "0") == "1" && !(n > 0 && cmax < 1e-9 && std::fabs(bu / n) < 0.01 && std::fabs(bv / n) < 0.01))
                 return 3;
@@ -142,7 +148,7 @@ int main(int argc, char** argv)
             auto t0 = std::chrono::steady_clock::now();
             for (int k = 0; k < reps; k++) out = vw.render(num(get(m, "aH", "0")), num(get(m, "aV", "1.5707963267948966")));
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / reps;
-            cv::imwrite(get(m, "out", "view.png"), out);
+            if (!cv::imwrite(get(m, "out", "view.png"), out)) throw std::runtime_error("cannot write view");
             std::printf("ms_per_render %.3f\n", ms);
             return 0;
         }

@@ -73,6 +73,7 @@ Mat corrector::heavenAndEarthCorrect(Mat imgOrg, Point center, int radius, doubl
 				u = x + center.x;
 				v = y + center.y;
 
+				if (u < 0 || v < 0 || u >= _imgOrg.cols || v >= _imgOrg.rows) continue;
 				_retImg(j, i)[0] = _imgOrg(v, u)[0];
 				_retImg(j, i)[1] = _imgOrg(v, u)[1];
 				_retImg(j, i)[2] = _imgOrg(v, u)[2];
@@ -112,6 +113,7 @@ Mat corrector::heavenAndEarthCorrect(Mat imgOrg, Point center, int radius, doubl
 					continue;
 
 				//perform the map from the origin image to the latitude map image
+				if (i < 0 || j < 0 || i >= _imgOrg.cols || j >= _imgOrg.rows) continue;
 				_retImg(v_ret, u_ret)[0] = _imgOrg(j, i)[0];
 				_retImg(v_ret, u_ret)[1] = _imgOrg(j, i)[1];
 				_retImg(v_ret, u_ret)[2] = _imgOrg(j, i)[2];
@@ -284,6 +286,7 @@ Mat corrector::latitudeCorrection(Mat imgOrg, Point2i center, int radius, double
 					continue;
 
 				//perform the map from the origin image to the latitude map image
+				if (i < 0 || j < 0 || i >= _imgOrg.cols || j >= _imgOrg.rows) continue;
 				_retImg(v_latitude, u_latitude)[0] = _imgOrg(j, i)[0];
 				_retImg(v_latitude, u_latitude)[1] = _imgOrg(j, i)[1];
 				_retImg(v_latitude, u_latitude)[2] = _imgOrg(j, i)[2];
@@ -335,7 +338,8 @@ Mat corrector::latitudeCorrection(Mat imgOrg, Point2i center, int radius, double
 				//	continue;
 				//}
 
-				_retImg.at<Vec3b>(j, i) = _imgOrg.at<Vec3b>(v, u);
+				if (u >= 0 && v >= 0 && u < _imgOrg.cols && v < _imgOrg.rows)
+					_retImg.at<Vec3b>(j, i) = _imgOrg.at<Vec3b>(v, u);
 			}
 		}
 
@@ -747,7 +751,7 @@ double corrector::getPhi(double l)
 		tail = PI / 2;
 		mid = head;
 		result = func(l, mid);
-		while (abs(result)>LIMIT)
+		for (int iter = 0; iter < 100 && abs(result)>LIMIT; ++iter)
 		{
 			mid = (tail + head) / 2;
 			result = func(l, mid);
@@ -768,7 +772,7 @@ double corrector::getPhi(double l)
 		tail = PI;
 		mid = tail;
 		result = func(l, mid);
-		while (abs(result) > LIMIT)
+		for (int iter = 0; iter < 100 && abs(result) > LIMIT; ++iter)
 		{
 			mid = (tail + head) / 2;
 			result = func(l, mid);
@@ -1183,11 +1187,12 @@ Mat corrector::latitudeCorrection5(Mat imgOrg, Point2i center, int radius, doubl
 			// = (latitude - latitude_offset) / dy;
 			v_latitude = l*imgSize.height / (2 * limi_latitude);
 
-			if (u_longtitude < 0 || u_longtitude >= imgSize.height || v_latitude < 0 || v_latitude >= imgSize.width)
+			if (u_longtitude < 0 || u_longtitude >= imgSize.width || v_latitude < 0 || v_latitude >= imgSize.height)
 				continue;
 
 			//perform the map from the origin image to the latitude map image
-			_retImg.at<cv::Vec3b>(v_latitude, u_longtitude) = imgOrg.at<cv::Vec3b>(j, i);
+			if (Point(i, j).inside(imgArea))
+				_retImg.at<cv::Vec3b>(v_latitude, u_longtitude) = imgOrg.at<cv::Vec3b>(j, i);
 		}
 	}
 

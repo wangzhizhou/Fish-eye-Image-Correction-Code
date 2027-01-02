@@ -1,0 +1,42 @@
+[
+  {
+    "lens": "EQUISOLID",
+    "f": 218.2204361924977,
+    "radial_k": -0.0012146241860201495,
+    "fov_deg": 182.83366769303376,
+    "validation_count": 157,
+    "validation_score": 1.434971969539302,
+    "within_2px": 725,
+    "pool": 768,
+    "group": 1,
+    "opencv": "4.11.0",
+    "feather": {
+      "mad": 20.249963646010603,
+      "coverage": 0.9885041666666666
+    },
+    "multiband": {
+      "mad": 16.472563748401154,
+      "coverage": 0.9885041666666666
+    }
+  },
+  {
+    "lens": "EQUISOLID",
+    "f": 557.5559356021572,
+    "radial_k": 0.0,
+    "fov_deg": 181.11481925784557,
+    "validation_count": 180,
+    "validation_score": 3.3793246064062132,
+    "within_2px": 713,
+    "pool": 883,
+    "group": 8,
+    "opencv": "4.11.0",
+    "feather": {
+      "mad": 9.185438531075024,
+      "coverage": 0.8835472222222223
+    },
+    "multiband": {
+      "mad": 9.19577714607997,
+      "coverage": 0.8835472222222223
+    }
+  }
+]

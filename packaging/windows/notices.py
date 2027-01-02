@@ -7,7 +7,7 @@ import sys
 out = Path(sys.argv[1]) / 'licenses'
 out.mkdir(parents=True)
 shutil.copyfile(Path(sys.base_prefix) / 'LICENSE.txt', out / 'Python.txt')
-for name in ('numpy', 'scipy', 'opencv-python-headless', 'pyinstaller'):
+for name in ('numpy', 'scipy', 'opencv-python-headless', 'pyinstaller', 'tkinterdnd2'):
     dist = metadata.distribution(name)
     folder = out / f'{name}-{dist.version}'
     folder.mkdir()

@@ -31,9 +31,10 @@ jobs:
         run: |
           python -m venv .buildenv
           .\.buildenv\Scripts\python -m pip install --only-binary=:all: -r packaging/windows/requirements.txt
-          .\.buildenv\Scripts\python -m PyInstaller --clean --noconfirm --onedir --console --name fisheye --paths research/src --paths research/improved research/improved/fisheye.py
+          .\.buildenv\Scripts\python -m PyInstaller --clean --noconfirm --onedir --console --collect-all tkinterdnd2 --name fisheye --paths research/src --paths research/improved research/improved/fisheye.py
           if ($LASTEXITCODE) { throw 'PyInstaller failed' }
           Copy-Item LICENSE, packaging/windows/START.md, examples/dual.json -Destination dist/fisheye
+          '@"%~dp0fisheye.exe" gui' | Set-Content -Encoding ascii dist/fisheye/Studio.cmd
           Copy-Item docs -Recurse -Destination dist/fisheye
           .\.buildenv\Scripts\python packaging/windows/notices.py dist/fisheye
           if ($LASTEXITCODE) { throw 'License collection failed' }
@@ -53,11 +54,13 @@ jobs:
           Copy-Item ImagesForTest/1/1.JPG $inputFile
           & $exe --help
           if ($LASTEXITCODE) { throw 'Startup failed' }
+          & $exe gui --smoke-test
+          if ($LASTEXITCODE) { throw 'Desktop startup failed' }
           $circle = & $exe detect $inputFile | ConvertFrom-Json
           if ($LASTEXITCODE -or $circle.circle[2] -lt 600) { throw 'Circle detection failed' }
           & $exe correct $inputFile --fov 183 -o single.png
           if ($LASTEXITCODE -or !(Test-Path single.png)) { throw 'Correction failed' }
-          $result = & $exe stitch ImagesForTest/8 --scale 0.5 --width 800 -o pano.png | ConvertFrom-Json
+          $result = & $exe stitch ImagesForTest/8 --scale 0.5 --width 800 --auto --blend multiband -o pano.png | ConvertFrom-Json
           if ($LASTEXITCODE -or $result.coverage -lt 0.80 -or !(Test-Path pano.png)) { throw 'Cropped stitching failed' }
           & $exe stitch $inputFile ImagesForTest/1/2.JPG --dual --fov 190 --width 600 -o dual.png
           if ($LASTEXITCODE -or !(Test-Path dual.png)) { throw 'Dual rendering failed' }
